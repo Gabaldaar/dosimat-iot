@@ -2947,7 +2947,7 @@ function connectNube() {
         timeout: 4,
         useSSL: isHttps,
         onSuccess: () => {
-            console.log("MQTT Conectado a HiveMQ (Esperando telemetría del equipo...)");
+            console.log(`MQTT Conectado a HiveMQ (Escuchando equipo: ${currentMac} -> dosimat/${currentMac}/telemetry)`);
             
             const connectStatus = document.getElementById('connectStatus');
             if (connectStatus) connectStatus.innerText = "Nube conectada (Esperando datos...)";
@@ -2972,7 +2972,9 @@ function connectNube() {
             if (window.mqttRescuePoll) clearInterval(window.mqttRescuePoll);
             window.mqttRescuePoll = setInterval(() => {
                 if (modoConexion !== "NUBE" && modoConexion !== "BLE") {
-                    console.log("Reintentando GET_STATE / GET_CONFIG / GET_PROGRAMAS...");
+                    if (modoConexion === "VERIFICANDO") {
+                        console.log(`Reintentando GET_STATE / GET_CONFIG / GET_PROGRAMAS (${currentMac})...`);
+                    }
                     sendMqttCmd("GET_STATE");
                     sendMqttCmd("GET_CONFIG");
                     sendMqttCmd("GET_PROGRAMAS");
