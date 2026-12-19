@@ -6611,6 +6611,7 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             const status = document.getElementById('connectStatus');
             if (status) status.innerText = "Escaneando dispositivos DOSIMAT...";
+            let bleStep = "escaneo";
             try {
                 // Limpiar cualquier sesión GATT previa colgada (crítico en iOS / Bluefy)
                 if (typeof bleDevice !== "undefined" && bleDevice) {
@@ -6625,22 +6626,27 @@ document.addEventListener('DOMContentLoaded', () => {
                 isBleTxActive = false;
                 logsSyncTriggered = false;
 
+                bleStep = "requestDevice";
                 bleDevice = await navigator.bluetooth.requestDevice({
                     filters: [{ namePrefix: "Dosimat" }],
                     optionalServices: [SERVICE_UUID]
                 });
 
                 bleDevice.addEventListener('gattserverdisconnected', onDisconnected);
+                bleStep = "gatt.connect";
                 if (status) status.innerText = "Conectando al servidor GATT...";
                 bleServer = await bleDevice.gatt.connect();
 
+                bleStep = "getPrimaryService";
                 if (status) status.innerText = "Buscando UART Service...";
                 const service = await bleServer.getPrimaryService(SERVICE_UUID);
 
+                bleStep = "getCharacteristic";
                 if (status) status.innerText = "Configurando características...";
                 rxCharacteristic = await service.getCharacteristic(RX_UUID);
                 txCharacteristic = await service.getCharacteristic(TX_UUID);
 
+                bleStep = "startNotifications";
                 // En iOS / Bluefy conviene registrar el listener ANTES de startNotifications
                 txCharacteristic.removeEventListener('characteristicvaluechanged', handleNotifications);
                 txCharacteristic.addEventListener('characteristicvaluechanged', handleNotifications);
@@ -6660,8 +6666,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
             } catch (e) {
                 const errMsg = (e && e.message) ? e.message : (typeof e === "string" ? e : JSON.stringify(e || "Error desconocido"));
-                if (status) status.innerText = `Error BLE: ${errMsg}`;
-                console.error("Error BLE:", e);
+                if (status) status.innerText = `Error BLE [${bleStep}]: ${errMsg}`;
+                console.error(`Error BLE [${bleStep}]:`, e);
             }
         };
     }
