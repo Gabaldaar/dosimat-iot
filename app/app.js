@@ -6666,9 +6666,12 @@ document.addEventListener('DOMContentLoaded', () => {
                     if (overlay) overlay.style.display = 'none';
                 }, 800);
 
-                // RTC sync inicial
-                syncRtcBLE();
-                sendCommand({comando: "GET_STATE"}, true);
+                // Esperar a que Apple CoreBluetooth estabilice la negociación GATT antes de escribir
+                setTimeout(() => {
+                    if (bleDevice && bleDevice.gatt && bleDevice.gatt.connected) {
+                        syncRtcBLE();
+                    }
+                }, 2000);
 
             } catch (e) {
                 const errMsg = (e && e.message) ? e.message : (typeof e === "string" ? e : JSON.stringify(e || "Error desconocido"));
