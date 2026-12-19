@@ -6281,8 +6281,12 @@ async function vincularEquipo(chipId) {
 let bleDecoder = new TextDecoder('utf-8');
 
 async function handleNotifications(event) {
-    const value = event.target.value;
-    const chunk = bleDecoder.decode(value, { stream: true });
+    const value = event?.target?.value;
+    if (!value) return;
+    const bytes = (value instanceof DataView)
+        ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
+        : value;
+    const chunk = bleDecoder.decode(bytes, { stream: true });
     
     rxBuffer += chunk;
     
@@ -6456,7 +6460,23 @@ async function _processBleQueue() {
         const chunkSize = 20;
         for (let i = 0; i < rawBytes.length; i += chunkSize) {
             const subArray = rawBytes.subarray(i, i + chunkSize);
-            await rxCharacteristic.writeValueWithoutResponse(subArray);
+            if (typeof rxCharacteristic.writeValueWithoutResponse === "function") {
+                try {
+                    await rxCharacteristic.writeValueWithoutResponse(subArray);
+                } catch (errNoResp) {
+                    if (typeof rxCharacteristic.writeValueWithResponse === "function") {
+                        await rxCharacteristic.writeValueWithResponse(subArray);
+                    } else if (typeof rxCharacteristic.writeValue === "function") {
+                        await rxCharacteristic.writeValue(subArray);
+                    } else {
+                        throw errNoResp;
+                    }
+                }
+            } else if (typeof rxCharacteristic.writeValueWithResponse === "function") {
+                await rxCharacteristic.writeValueWithResponse(subArray);
+            } else if (typeof rxCharacteristic.writeValue === "function") {
+                await rxCharacteristic.writeValue(subArray);
+            }
             await new Promise(r => setTimeout(r, 45));
         }
         console.log("Comando enviado por BLE:", obj.comando);
@@ -6592,6 +6612,19 @@ document.addEventListener('DOMContentLoaded', () => {
             const status = document.getElementById('connectStatus');
             if (status) status.innerText = "Escaneando dispositivos DOSIMAT...";
             try {
+                // Limpiar cualquier sesión GATT previa colgada (crítico en iOS / Bluefy)
+                if (typeof bleDevice !== "undefined" && bleDevice) {
+                    try { bleDevice.removeEventListener('gattserverdisconnected', onDisconnected); } catch (_) {}
+                    if (bleDevice.gatt && bleDevice.gatt.connected) {
+                        try { bleDevice.gatt.disconnect(); } catch (_) {}
+                        await new Promise(r => setTimeout(r, 250));
+                    }
+                }
+                rxBuffer = "";
+                bleTxQueue = [];
+                isBleTxActive = false;
+                logsSyncTriggered = false;
+
                 bleDevice = await navigator.bluetooth.requestDevice({
                     filters: [{ namePrefix: "Dosimat" }],
                     optionalServices: [SERVICE_UUID]
@@ -6608,8 +6641,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 rxCharacteristic = await service.getCharacteristic(RX_UUID);
                 txCharacteristic = await service.getCharacteristic(TX_UUID);
 
-                await txCharacteristic.startNotifications();
+                // En iOS / Bluefy conviene registrar el listener ANTES de startNotifications
+                txCharacteristic.removeEventListener('characteristicvaluechanged', handleNotifications);
                 txCharacteristic.addEventListener('characteristicvaluechanged', handleNotifications);
+                await txCharacteristic.startNotifications();
+                await new Promise(r => setTimeout(r, 250));
 
                 if (status) status.innerText = "¡Conexión BLE establecida!";
                 setConexionModo("BLE");
@@ -6623,8 +6659,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 sendCommand({comando: "GET_STATE"}, true);
 
             } catch (e) {
-                if (status) status.innerText = `Error BLE: ${e.message}`;
-                console.error(e);
+                const errMsg = (e && e.message) ? e.message : (typeof e === "string" ? e : JSON.stringify(e || "Error desconocido"));
+                if (status) status.innerText = `Error BLE: ${errMsg}`;
+                console.error("Error BLE:", e);
             }
         };
     }
