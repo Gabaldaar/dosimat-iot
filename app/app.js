@@ -6407,6 +6407,7 @@ async function handleNotifications(event) {
                         if (currentUser) {
                             const canLink = await vincularEquipo(chipId);
                             if (!canLink) {
+                                console.warn("Desconectando BLE por fallo de vinculación", { chipId, canLink });
                                 if (bleDevice && bleDevice.gatt.connected) bleDevice.gatt.disconnect();
                                 return; // Rechazado por seguridad
                             }
@@ -6632,11 +6633,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 window._bleRxLoggedOnce = false;
 
                 bleStep = "requestDevice";
-                const isAppleBle = /iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent) && !window.MSStream;
-                const reqOptions = isAppleBle
-                    ? { acceptAllDevices: true, optionalServices: [SERVICE_UUID] }
-                    : { filters: [{ namePrefix: "Dosimat" }], optionalServices: [SERVICE_UUID] };
-                bleDevice = await navigator.bluetooth.requestDevice(reqOptions);
+                bleDevice = await navigator.bluetooth.requestDevice({
+                    filters: [{ namePrefix: "Dosimat" }, { services: [SERVICE_UUID] }],
+                    optionalServices: [SERVICE_UUID]
+                });
 
                 bleDevice.addEventListener('gattserverdisconnected', onDisconnected);
                 bleStep = "gatt.connect";
