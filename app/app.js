@@ -6627,8 +6627,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 logsSyncTriggered = false;
 
                 bleStep = "requestDevice";
-                const isIosBle = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
-                const reqOptions = isIosBle
+                const isAppleBle = /iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent) && !window.MSStream;
+                const reqOptions = isAppleBle
                     ? { acceptAllDevices: true, optionalServices: [SERVICE_UUID] }
                     : { filters: [{ namePrefix: "Dosimat" }], optionalServices: [SERVICE_UUID] };
                 bleDevice = await navigator.bluetooth.requestDevice(reqOptions);

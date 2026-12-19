@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dosimat-iot-v2-cache-v3.54';
+const CACHE_NAME = 'dosimat-iot-v2-cache-v3.55';
 const ASSETS = [
   "./",
   "./index.html",
