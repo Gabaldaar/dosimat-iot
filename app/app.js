@@ -6627,10 +6627,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 logsSyncTriggered = false;
 
                 bleStep = "requestDevice";
-                bleDevice = await navigator.bluetooth.requestDevice({
-                    filters: [{ namePrefix: "Dosimat" }],
-                    optionalServices: [SERVICE_UUID]
-                });
+                const isIosBle = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
+                const reqOptions = isIosBle
+                    ? { acceptAllDevices: true, optionalServices: [SERVICE_UUID] }
+                    : { filters: [{ namePrefix: "Dosimat" }], optionalServices: [SERVICE_UUID] };
+                bleDevice = await navigator.bluetooth.requestDevice(reqOptions);
 
                 bleDevice.addEventListener('gattserverdisconnected', onDisconnected);
                 bleStep = "gatt.connect";
