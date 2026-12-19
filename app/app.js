@@ -1940,6 +1940,33 @@ function setConexionModo(modo, ssid = "", msg = "Desconectado") {
     if (typeof evaluarAlertasSistema === "function") {
         evaluarAlertasSistema();
     }
+
+    // Reenviar sincronización pendiente de recarga al hardware cuando el canal esté operativo
+    if (currentMac && localStorage.getItem(`dosimat_pending_hw_refill_${currentMac}`) === "1") {
+        const canSendMqtt = (modo === "NUBE" && typeof mqttClient !== "undefined" && mqttClient && mqttClient.isConnected());
+        const canSendBle = (modo === "BLE" && typeof rxCharacteristic !== "undefined" && rxCharacteristic);
+        if (canSendMqtt || canSendBle) {
+            localStorage.removeItem(`dosimat_pending_hw_refill_${currentMac}`);
+            try {
+                const bTotal = Math.max(1, bidonConfig.totalBidones || 1);
+                const dosisL = bidonConfig.dosisLitros || 2.0;
+                const lBase = (bidonConfig.litrosBase !== undefined) ? bidonConfig.litrosBase : (bTotal * 27.0);
+                const aDias = parseInt(bidonConfig.alertaMinDias) || 5;
+                const aLitrosTotal = (bidonConfig.alertaMinLitros !== undefined) ? parseFloat(bidonConfig.alertaMinLitros) : 4.0;
+                sendCommand({
+                    comando: "SET_BIDON_CONFIG",
+                    totalBidones: bTotal,
+                    dosisLitros: dosisL,
+                    litrosBase: lBase,
+                    alertaMinDias: aDias,
+                    alertaMinLitros: aLitrosTotal,
+                    dosis_acumuladas: 0.0
+                }, true);
+                sendCommand({ comando: "RESET_CONTADOR_DOSIS" }, true);
+                console.log(`[Auto-Refill] Sincronización pendiente enviada al hardware (${currentMac}) vía ${modo}.`);
+            } catch (e) { }
+        }
+    }
 }
 
 function formatLogDate(ts) {
@@ -4345,11 +4372,13 @@ function updateConfigUI(data) {
         if (currentMac) localStorage.setItem(`dosimat_bidon_config_${currentMac}`, JSON.stringify(bidonConfig));
         localStorage.setItem("dosimat_bidon_config", JSON.stringify(bidonConfig));
         if (typeof renderBidonUI === "function") renderBidonUI();
+        if (typeof checkAndSyncProRefillToBidon === "function") checkAndSyncProRefillToBidon();
     } else if (data.bidon_total_bidones !== undefined) {
         bidonConfig.totalBidones = Number(data.bidon_total_bidones) || 1;
         if (data.bidon_dosis_litros !== undefined) bidonConfig.dosisLitros = Number(data.bidon_dosis_litros);
         if (data.bidon_fecha_recarga) bidonConfig.fechaRecarga = data.bidon_fecha_recarga;
         if (typeof renderBidonUI === "function") renderBidonUI();
+        if (typeof checkAndSyncProRefillToBidon === "function") checkAndSyncProRefillToBidon();
     }
 
     // Sincronizar selectores de notificaciones desde el equipo o nube
@@ -7163,7 +7192,7 @@ let bidonConfig = {
     dosisLitros: 2.0,
     dosisAcumuladasHardware: 0.0,
     litrosBase: 27.0,
-    fechaRecarga: new Date().toISOString().split('T')[0],
+    fechaRecarga: "",
     bidonesRecargados: 1,
     alertaMinDias: 5,
     alertaMinLitrosPorBidon: 4.0,
@@ -7229,8 +7258,16 @@ function aplicarRecargaCloro(bRepuestos, fechaStr, deliveryId = null, tipo = "Re
     }
     saveBidonConfigCloud();
 
-    // 5. Enviar comando de reset de contador al ESP32
-    sendCommand({ comando: "RESET_CONTADOR_DOSIS" });
+    // 5. Enviar comando de reset de contador al ESP32 (o encolar si aún está verificando/offline)
+    const canSendNow = (modoConexion === "NUBE" && typeof mqttClient !== "undefined" && mqttClient && mqttClient.isConnected()) ||
+                       (modoConexion === "BLE" && typeof rxCharacteristic !== "undefined" && rxCharacteristic);
+    if (canSendNow) {
+        if (currentMac) localStorage.removeItem(`dosimat_pending_hw_refill_${currentMac}`);
+        sendCommand({ comando: "RESET_CONTADOR_DOSIS" });
+    } else {
+        if (currentMac) localStorage.setItem(`dosimat_pending_hw_refill_${currentMac}`, "1");
+        sendCommand({ comando: "RESET_CONTADOR_DOSIS" }, true);
+    }
 
     if (typeof renderBidonUI === "function") {
         renderBidonUI();
@@ -7963,60 +8000,73 @@ function setupProRealtimeListeners(clientId) {
 function checkAndSyncProRefillToBidon() {
     if (!proClientState.isLinked || !proClientState.clientDoc) return;
 
-    let latestDelivery = null;
-    let cantCloroFromTx = 0;
-    let cantCloroFromSheet = 0;
-    let refillTx = null;
+    let txDelivery = null;
+    let sheetDelivery = null;
 
-    // A. Buscar en transacciones de tipo refill / Reposición
+    // A. Buscar en transacciones de tipo refill / Reposición (la más reciente)
     if (proClientState.transactions && proClientState.transactions.length > 0) {
-        refillTx = proClientState.transactions.find(t => t.type === 'refill' || t.type === 'Reposición');
+        const refillTx = proClientState.transactions.find(t => t.type === 'refill' || t.type === 'Reposición');
         if (refillTx && refillTx.date) {
-            cantCloroFromTx = extractChlorineFromTx(refillTx);
+            const dateOnly = String(refillTx.date).split('T')[0];
+            txDelivery = {
+                id: refillTx.id || `tx_${dateOnly}`,
+                date: dateOnly,
+                cloro: extractChlorineFromTx(refillTx),
+                source: "transacción"
+            };
         }
     }
 
     // B. Buscar en hoja de ruta si hay un item marcado como entregado (isDelivered: true)
     if (proClientState.deliverySheetItem && proClientState.deliverySheetItem.isDelivered) {
         const item = proClientState.deliverySheetItem;
-        cantCloroFromSheet = Number(item.realChlorine || item.plannedChlorine || 0);
+        const dateOnly = String(item.sheetDate || '').split('T')[0];
+        if (dateOnly) {
+            sheetDelivery = {
+                id: `sheet_${item.sheetId}_${dateOnly}`,
+                date: dateOnly,
+                cloro: Number(item.realChlorine || item.plannedChlorine || 0),
+                source: "hoja de ruta"
+            };
+        }
     }
 
-    const totalCloroEntregado = Math.max(cantCloroFromTx, cantCloroFromSheet);
-
-    if (refillTx && refillTx.date) {
-        const dateOnly = String(refillTx.date).split('T')[0];
-        latestDelivery = {
-            id: refillTx.id || `tx_${dateOnly}`,
-            date: dateOnly,
-            cloro: totalCloroEntregado > 0 ? totalCloroEntregado : (bidonConfig.totalBidones || 1),
-            source: "transacción"
-        };
-    } else if (proClientState.deliverySheetItem && proClientState.deliverySheetItem.isDelivered) {
-        const item = proClientState.deliverySheetItem;
-        const dateOnly = String(item.sheetDate || '').split('T')[0];
-        latestDelivery = {
-            id: `sheet_${item.sheetId}_${dateOnly}`,
-            date: dateOnly,
-            cloro: totalCloroEntregado > 0 ? totalCloroEntregado : (bidonConfig.totalBidones || 1),
-            source: "hoja de ruta"
-        };
+    // C. Seleccionar la entrega más reciente entre transacción y hoja de ruta
+    let latestDelivery = null;
+    if (txDelivery && sheetDelivery) {
+        if (sheetDelivery.date > txDelivery.date) {
+            latestDelivery = sheetDelivery;
+        } else if (txDelivery.date > sheetDelivery.date) {
+            latestDelivery = txDelivery;
+        } else {
+            latestDelivery = {
+                id: txDelivery.id,
+                date: txDelivery.date,
+                cloro: Math.max(txDelivery.cloro, sheetDelivery.cloro),
+                source: "transacción/hoja"
+            };
+        }
+    } else {
+        latestDelivery = txDelivery || sheetDelivery;
     }
 
     if (!latestDelivery || !latestDelivery.date) return;
 
+    latestDelivery.cloro = latestDelivery.cloro > 0 ? latestDelivery.cloro : (bidonConfig.totalBidones || 1);
+
     const currentRecargaDate = bidonConfig.fechaRecarga || "2000-01-01";
     const currentSig = `${latestDelivery.id}_${latestDelivery.cloro}_${latestDelivery.date}`;
-    const lastAppliedSig = localStorage.getItem("dosimat_last_applied_pro_delivery_sig") || "";
+    const sigKey = currentMac ? `dosimat_last_applied_pro_delivery_sig_${currentMac}` : "dosimat_last_applied_pro_delivery_sig";
+    const lastAppliedSig = localStorage.getItem(sigKey) || "";
 
     const isNewerOrEqualDate = new Date(latestDelivery.date + 'T12:00:00') >= new Date(currentRecargaDate + 'T12:00:00');
     const isDifferentSig = lastAppliedSig !== currentSig;
 
     if (isNewerOrEqualDate && isDifferentSig) {
-        console.log(`[Auto-Refill] Aplicando reposición automática: ${latestDelivery.cloro} bidón(es) del ${latestDelivery.date}`);
+        console.log(`[Auto-Refill] Aplicando reposición automática (${latestDelivery.source}): ${latestDelivery.cloro} bidón(es) del ${latestDelivery.date}`);
 
+        localStorage.setItem(sigKey, currentSig);
         const res = aplicarRecargaCloro(latestDelivery.cloro, latestDelivery.date, latestDelivery.id, "Reposición Programada");
-        localStorage.setItem("dosimat_last_applied_pro_delivery_sig", currentSig);
 
         const fechaFmt = formatProDate(latestDelivery.date);
         showToast(`🚚 ¡Reposición detectada! Se registraron +${res.litrosAgregados.toFixed(1)} L (${latestDelivery.cloro} bidones) del día ${fechaFmt}. Nivel: ${res.nuevosLitrosRestantes.toFixed(1)} / ${res.capTotal.toFixed(0)} L.`);
