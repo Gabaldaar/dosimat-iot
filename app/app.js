@@ -6287,6 +6287,10 @@ async function handleNotifications(event) {
         ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
         : value;
     const chunk = bleDecoder.decode(bytes, { stream: true });
+    if (!window._bleRxLoggedOnce) {
+        window._bleRxLoggedOnce = true;
+        console.log("[BLE_RX] Primer chunk recibido:", chunk);
+    }
     
     rxBuffer += chunk;
     
@@ -6625,6 +6629,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 bleTxQueue = [];
                 isBleTxActive = false;
                 logsSyncTriggered = false;
+                window._bleRxLoggedOnce = false;
 
                 bleStep = "requestDevice";
                 const isAppleBle = /iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent) && !window.MSStream;
