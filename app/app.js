@@ -6279,6 +6279,11 @@ async function vincularEquipo(chipId) {
 }
 
 let bleDecoder = new TextDecoder('utf-8');
+let bleDiagLog = [];
+function addBleDiag(msg) {
+    bleDiagLog.push(`${new Date().toLocaleTimeString('es-AR', { hour12: false })} ${msg}`);
+    if (bleDiagLog.length > 10) bleDiagLog.shift();
+}
 
 async function handleNotifications(event) {
     const value = event?.target?.value;
@@ -6290,6 +6295,7 @@ async function handleNotifications(event) {
     if (!window._bleRxLoggedOnce) {
         window._bleRxLoggedOnce = true;
         console.log("[BLE_RX] Primer chunk recibido:", chunk);
+        addBleDiag(`RX1: ${chunk.slice(0, 30)}`);
     }
     
     rxBuffer += chunk;
@@ -6406,6 +6412,7 @@ async function handleNotifications(event) {
                     if (oldMac !== chipId) {
                         if (currentUser) {
                             const canLink = await vincularEquipo(chipId);
+                            addBleDiag(`vincular(${chipId}): ${canLink}`);
                             if (!canLink) {
                                 console.warn("Desconectando BLE por fallo de vinculación", { chipId, canLink });
                                 if (bleDevice && bleDevice.gatt.connected) bleDevice.gatt.disconnect();
@@ -6485,8 +6492,11 @@ async function _processBleQueue() {
             await new Promise(r => setTimeout(r, 45));
         }
         console.log("Comando enviado por BLE:", obj.comando);
+        addBleDiag(`TX OK: ${obj.comando}`);
     } catch (e) {
         console.error("Fallo envío BLE:", e);
+        const errTx = (e && e.message) ? e.message : String(e || "err");
+        addBleDiag(`TX ERR (${obj.comando}): ${errTx}`);
         showToast("No se pudo enviar orden por Bluetooth", true);
     }
     setTimeout(_processBleQueue, 100);
@@ -6631,6 +6641,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 isBleTxActive = false;
                 logsSyncTriggered = false;
                 window._bleRxLoggedOnce = false;
+                bleDiagLog = [];
+                const bleConnectStartTs = Date.now();
 
                 bleStep = "requestDevice";
                 bleDevice = await navigator.bluetooth.requestDevice({
@@ -6660,6 +6672,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 await new Promise(r => setTimeout(r, 250));
 
                 if (status) status.innerText = "¡Conexión BLE establecida!";
+                addBleDiag("GATT + Notify OK");
                 setConexionModo("BLE");
                 setTimeout(() => {
                     const overlay = document.getElementById('connectOverlay');
@@ -6672,6 +6685,15 @@ document.addEventListener('DOMContentLoaded', () => {
                         syncRtcBLE();
                     }
                 }, 2000);
+
+                // Si tras 6s no llegó telemetría en iOS, mostrar diagnóstico en pantalla
+                if (/iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream) {
+                    setTimeout(() => {
+                        if (lastTelemetryReceivedTs < bleConnectStartTs && typeof customAlert === "function") {
+                            customAlert("Diagnóstico BLE iPhone:\n" + (bleDiagLog.join("\n") || "Sin eventos"), "Sin respuesta BLE");
+                        }
+                    }, 6000);
+                }
 
             } catch (e) {
                 const errMsg = (e && e.message) ? e.message : (typeof e === "string" ? e : JSON.stringify(e || "Error desconocido"));
