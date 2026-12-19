@@ -6472,7 +6472,9 @@ async function _processBleQueue() {
     try {
         const chunkSize = 20;
         for (let i = 0; i < rawBytes.length; i += chunkSize) {
-            const subArray = rawBytes.subarray(i, i + chunkSize);
+            // Usar .slice() en lugar de .subarray() para crear un ArrayBuffer propio (byteOffset=0);
+            // Bluefy en iOS ignora byteOffset en vistas subarray y reenvía siempre los primeros 20 bytes.
+            const subArray = rawBytes.slice(i, i + chunkSize);
             if (typeof rxCharacteristic.writeValueWithoutResponse === "function") {
                 try {
                     await rxCharacteristic.writeValueWithoutResponse(subArray);
