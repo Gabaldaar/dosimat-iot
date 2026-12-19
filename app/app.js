@@ -7839,21 +7839,23 @@ function updateUpcomingDeliveryAndRefill(clientId) {
 
     const todayStr = new Date().toISOString().split('T')[0];
 
-    // A. Buscar si hay entregas realizadas para este cliente
+    // A. Buscar si hay entregas realizadas y confirmadas para este cliente
     const deliveredSheets = clientSheets.filter(s => {
         const it = s.items?.find(i => i.clientId === clientId);
-        return it && (it.isDelivered === true || it.processed === true || Number(it.realChlorine || 0) > 0);
+        return it && (it.isDelivered === true || it.processed === true);
     }).sort((a, b) => new Date(b.date + 'T12:00:00').getTime() - new Date(a.date + 'T12:00:00').getTime());
 
     if (deliveredSheets.length > 0) {
         const dSheet = deliveredSheets[0];
         const dItem = dSheet.items.find(i => i.clientId === clientId);
+        const hasRealChlorine = dItem.realChlorine !== undefined && dItem.realChlorine !== null && dItem.realChlorine !== "";
+        const hasRealAcid = dItem.realAcid !== undefined && dItem.realAcid !== null && dItem.realAcid !== "";
         proClientState.deliverySheetItem = {
             sheetId: dSheet.id,
             sheetDate: dSheet.date,
             isDelivered: true,
-            realChlorine: Number(dItem.realChlorine || dItem.plannedChlorine || 0),
-            realAcid: Number(dItem.realAcid || dItem.plannedAcid || 0)
+            realChlorine: hasRealChlorine ? Number(dItem.realChlorine) : Number(dItem.plannedChlorine || 0),
+            realAcid: hasRealAcid ? Number(dItem.realAcid) : Number(dItem.plannedAcid || 0)
         };
     } else {
         proClientState.deliverySheetItem = null;
@@ -8025,7 +8027,7 @@ function checkAndSyncProRefillToBidon() {
             sheetDelivery = {
                 id: `sheet_${item.sheetId}_${dateOnly}`,
                 date: dateOnly,
-                cloro: Number(item.realChlorine || item.plannedChlorine || 0),
+                cloro: Number(item.realChlorine || 0),
                 source: "hoja de ruta"
             };
         }
@@ -8042,7 +8044,7 @@ function checkAndSyncProRefillToBidon() {
             latestDelivery = {
                 id: txDelivery.id,
                 date: txDelivery.date,
-                cloro: Math.max(txDelivery.cloro, sheetDelivery.cloro),
+                cloro: sheetDelivery.cloro > 0 ? sheetDelivery.cloro : txDelivery.cloro,
                 source: "transacción/hoja"
             };
         }
@@ -8051,8 +8053,7 @@ function checkAndSyncProRefillToBidon() {
     }
 
     if (!latestDelivery || !latestDelivery.date) return;
-
-    latestDelivery.cloro = latestDelivery.cloro > 0 ? latestDelivery.cloro : (bidonConfig.totalBidones || 1);
+    if (!latestDelivery.cloro || latestDelivery.cloro <= 0) return;
 
     const currentRecargaDate = bidonConfig.fechaRecarga || "2000-01-01";
     const currentSig = `${latestDelivery.id}_${latestDelivery.cloro}_${latestDelivery.date}`;
