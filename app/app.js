@@ -6444,6 +6444,7 @@ async function handleNotifications(event) {
                 }
                 
                 lastTelemetryReceivedTs = Date.now();
+                window._bleTelemetryReceivedThisSession = true;
                 if (modoConexion !== "BLE") {
                     setConexionModo("BLE");
                 }
@@ -6641,8 +6642,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 isBleTxActive = false;
                 logsSyncTriggered = false;
                 window._bleRxLoggedOnce = false;
+                window._bleTelemetryReceivedThisSession = false;
                 bleDiagLog = [];
-                const bleConnectStartTs = Date.now();
 
                 bleStep = "requestDevice";
                 bleDevice = await navigator.bluetooth.requestDevice({
@@ -6689,7 +6690,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 // Si tras 6s no llegó telemetría en iOS, mostrar diagnóstico en pantalla
                 if (/iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream) {
                     setTimeout(() => {
-                        if (lastTelemetryReceivedTs < bleConnectStartTs && typeof customAlert === "function") {
+                        if (!window._bleTelemetryReceivedThisSession && typeof customAlert === "function") {
                             customAlert("Diagnóstico BLE iPhone:\n" + (bleDiagLog.join("\n") || "Sin eventos"), "Sin respuesta BLE");
                         }
                     }, 6000);
