@@ -64,6 +64,9 @@ var expectedPhaseEndTs = 0;
 var lastTelemetryReceivedTs = 0;
 var nubeHandshakeTimeout = null;
 var globalTemp = null;
+var globalTodayMaxTemp = null;
+var lastWeatherBoostSentTs = 0;
+var lastHwTempCompDisableTs = 0;
 var globalWifiSSID = "";
 var lastConfigData = null;
 var lastProgramasData = null;
@@ -370,10 +373,11 @@ function updatePanelEstadoBadges() {
 // === DICCIONARIO DE AYUDA (BOTONES HELP) ===
 const HELP_TOPICS = {
     "compensacion-temperatura": {
-        title: "Compensación de Temperatura",
-        text: "El equipo medirá la temperatura de su sensor interno y dosificará refuerzos automáticos (doble dosis) según corresponda:\n\n" +
-            "• **Entre 29°C y 32°C:** activa un refuerzo cada 4 días.\n" +
-            "• **Mayor a 32°C:** activa un refuerzo cada 3 días."
+        title: "Compensación por Índice Térmico",
+        text: "La app calcula el Índice Térmico promediando la temperatura máxima de los últimos 2 días, hoy y los próximos 2 días según el pronóstico local (5 días en total), evitando errores del sensor interno o picos de un solo día.\n\n" +
+            "Si esta opción está activa, al conectarse al equipo se programará un refuerzo automático (doble dosis):\n" +
+            "• **Entre 29°C y 32°C:** cada 4 días.\n" +
+            "• **Mayor a 32°C:** cada 3 días."
     },
     "soporte-tecnico": {
         title: "Soporte Técnico",
@@ -1928,8 +1932,9 @@ function setConexionModo(modo, ssid = "", msg = "Desconectado") {
     }
 
     if (modo === "OFFLINE") {
-        const lblTemp = document.getElementById('lblTemp');
-        if (lblTemp) lblTemp.innerText = "-- °C";
+        if (typeof renderThermalCardUI === "function") renderThermalCardUI();
+    } else if (modo === "NUBE" || modo === "BLE") {
+        if (typeof evaluateWeatherThermalBoost === "function") evaluateWeatherThermalBoost();
     }
 
     if (prevModo !== modo) {
@@ -2662,12 +2667,12 @@ function evaluarAlertasSistema() {
             id: "refuerzo_temp",
             type: "info",
             icon: "thermostat",
-            title: "Refuerzo por Temperatura Activo",
-            desc: `La temperatura del agua (${globalTemp.toFixed(1)}°C) superó el umbral. Se aplicará automáticamente una dosis con refuerzo.`,
+            title: "Refuerzo por Índice Térmico Activo",
+            desc: `El índice térmico promedio de 5 días (${globalTemp.toFixed(1)}°C) superó el umbral. Se aplicará automáticamente una dosis con refuerzo.`,
             btnText: "Ver Ajustes",
             action: () => navigateToTab("configuracion"),
             notifTitle: "Dosimat",
-            notifBody: "Ajuste automático por alta temperatura activo."
+            notifBody: "Ajuste automático por índice térmico elevado activo."
         });
     }
 
@@ -2676,9 +2681,10 @@ function evaluarAlertasSistema() {
     const weatherAlertsEnabled = chkWeather ? chkWeather.checked : true;
 
     if (weatherAlertsEnabled && currentWeatherData && currentWeatherData.daily && !isRefuerzoOn) {
-        const todayMax = currentWeatherData.daily.temperature_2m_max ? currentWeatherData.daily.temperature_2m_max[0] : 0;
-        const todayRainProb = currentWeatherData.daily.precipitation_probability_max ? currentWeatherData.daily.precipitation_probability_max[0] : 0;
-        const todayRainMm = currentWeatherData.daily.precipitation_sum ? currentWeatherData.daily.precipitation_sum[0] : 0;
+        const todayIdx = (currentWeatherData.todayIndex !== undefined) ? currentWeatherData.todayIndex : 0;
+        const todayMax = currentWeatherData.daily.temperature_2m_max ? (currentWeatherData.daily.temperature_2m_max[todayIdx] ?? 0) : 0;
+        const todayRainProb = currentWeatherData.daily.precipitation_probability_max ? (currentWeatherData.daily.precipitation_probability_max[todayIdx] ?? 0) : 0;
+        const todayRainMm = currentWeatherData.daily.precipitation_sum ? (currentWeatherData.daily.precipitation_sum[todayIdx] ?? 0) : 0;
 
         if (todayMax >= 30) {
             alerts.push({
@@ -3182,18 +3188,45 @@ function updateUI(raw_data, isLive = false) {
         }
     }
     if (data.anuladas !== undefined) globalDosisAnuladas = data.anuladas;
-    if (data.temp_comp !== undefined) {
-        globalTempComp = data.temp_comp === 1 || data.temp_comp === true;
-    } else if (data.temp_comp_activa !== undefined) {
-        globalTempComp = data.temp_comp_activa === 1 || data.temp_comp_activa === true;
+
+    // Desactivar refuerzo por sensor interno DS3231 en hardware si sigue activo (migración transparente a clima)
+    const hwTempComp = (data.temp_comp !== undefined)
+        ? (data.temp_comp === 1 || data.temp_comp === true)
+        : (data.temp_comp_activa !== undefined ? (data.temp_comp_activa === 1 || data.temp_comp_activa === true) : false);
+    if (hwTempComp && (modoConexion === "NUBE" || modoConexion === "BLE")) {
+        if (currentMac && localStorage.getItem(`dosimat_weather_temp_comp_${currentMac}`) === null) {
+            globalTempComp = true;
+            localStorage.setItem(`dosimat_weather_temp_comp_${currentMac}`, "true");
+            if (typeof db !== "undefined" && db) {
+                setDoc(doc(db, "equipos", currentMac, "config", "actual"), {
+                    weather_temp_comp_activa: true,
+                    temp_comp_activa: false,
+                    config_version: Date.now()
+                }, { merge: true }).catch(() => {});
+            }
+        }
+        if (Date.now() - lastHwTempCompDisableTs > 8000) {
+            lastHwTempCompDisableTs = Date.now();
+            sendCommand({ comando: "SET_TEMP_COMP", temp_comp: false, temp_offset: 0 });
+        }
+    }
+
+    if (currentMac && localStorage.getItem(`dosimat_weather_temp_comp_${currentMac}`) !== null) {
+        globalTempComp = localStorage.getItem(`dosimat_weather_temp_comp_${currentMac}`) === "true";
     }
     const tglTempComp = document.getElementById('tglTempComp');
     if (tglTempComp) tglTempComp.checked = globalTempComp;
 
-    if (data.ult_ref_ts !== undefined) {
-        globalUltRefTs = parseInt(data.ult_ref_ts);
-    } else if (data.ultimo_refuerzo_temp_ts !== undefined) {
-        globalUltRefTs = parseInt(data.ultimo_refuerzo_temp_ts);
+    if (currentMac) {
+        const cachedWeatherTs = parseInt(localStorage.getItem(`dosimat_ult_ref_weather_${currentMac}`) || "0");
+        if (cachedWeatherTs > globalUltRefTs) globalUltRefTs = cachedWeatherTs;
+    }
+    if (globalUltRefTs === 0) {
+        if (data.ult_ref_ts !== undefined) {
+            globalUltRefTs = parseInt(data.ult_ref_ts) || 0;
+        } else if (data.ultimo_refuerzo_temp_ts !== undefined) {
+            globalUltRefTs = parseInt(data.ultimo_refuerzo_temp_ts) || 0;
+        }
     }
 
     if (data.temp_offset !== undefined) {
@@ -3230,26 +3263,8 @@ function updateUI(raw_data, isLive = false) {
         }
     }
 
-    let temp = data.temp !== undefined ? data.temp : (data.temperatura !== undefined ? data.temperatura : (data.temp_rtc !== undefined ? data.temp_rtc : null));
-    if (temp !== null) {
-        globalTemp = Number(temp);
-        const activeOffset = data.temp_offset !== undefined ? Number(data.temp_offset) : globalTempOffset;
-        globalRawTemp = globalTemp - activeOffset;
-    }
-    const lblTemp = document.getElementById('lblTemp');
-    const iconTemp = document.getElementById('iconTemp');
-    if (lblTemp) {
-        lblTemp.innerText = temp !== null ? `${Number(temp).toFixed(1)}°C` : "--°C";
-        if (globalTemp !== null && globalTemp >= 27 && globalTemp <= 30) {
-            lblTemp.style.color = "var(--warning)";
-            if (iconTemp) iconTemp.style.color = "var(--warning)";
-        } else if (globalTemp !== null && globalTemp > 30) {
-            lblTemp.style.color = "var(--danger)";
-            if (iconTemp) iconTemp.style.color = "var(--danger)";
-        } else {
-            lblTemp.style.color = "var(--accent)";
-            if (iconTemp) iconTemp.style.color = "var(--text-muted)";
-        }
+    if (typeof renderThermalCardUI === "function") {
+        renderThermalCardUI();
     }
 
     let rtcStr = data.rtc || data.rtc_time || data.hora_rtc || data.hora || data.time;
@@ -3457,7 +3472,7 @@ function obtenerMensajeRefuerzoTemp() {
     if (timeRemaining <= 300 || globalUltRefTs === 0) {
         return {
             tipo: "inminente",
-            texto: `Refuerzo por Temp. Alta (${globalTemp.toFixed(1)}°C): Se aplicará doble dosis en el próximo ciclo.`
+            texto: `Índice Térmico (${globalTemp.toFixed(1)}°C prom.): Se aplicará doble dosis en el próximo ciclo.`
         };
     } else {
         const nextTriggerDate = new Date((globalUltRefTs + intervalSecs) * 1000);
@@ -3465,7 +3480,7 @@ function obtenerMensajeRefuerzoTemp() {
         const dateStr = nextTriggerDate.toLocaleString('es-AR', dateOptions);
         return {
             tipo: "programado",
-            texto: `Refuerzo por Temp. Alta (${globalTemp.toFixed(1)}°C): Próxima doble dosis programada para después del ${dateStr}.`
+            texto: `Índice Térmico (${globalTemp.toFixed(1)}°C prom.): Próxima doble dosis programada para después del ${dateStr}.`
         };
     }
 }
@@ -3671,8 +3686,8 @@ function updateSubtexto() {
         const colorRec = globalTemp > 30 ? "var(--danger)" : "var(--warning)";
         const iconRec = globalTemp > 30 ? "local_fire_department" : "wb_sunny";
         const textoRec = globalTemp > 30 
-            ? "🔥 Temperatura crítica (>30°C). Se recomienda activar el Refuerzo."
-            : "☀️ Temperatura elevada (27-30°C). Se recomienda activar el Refuerzo.";
+            ? "🔥 Índice térmico crítico (>30°C prom.). Se recomienda activar el Refuerzo."
+            : "☀️ Índice térmico elevado (27-30°C prom.). Se recomienda activar el Refuerzo.";
         
         const recHTML = `<div style="color: ${colorRec}; font-size: 0.82rem; margin-top: 6px; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 4px; background: rgba(255,255,255,0.05); padding: 4px 8px; border-radius: 6px;"><span class="material-symbols-outlined" style="font-size: 1rem;">${iconRec}</span> ${textoRec}</div>`;
         
@@ -3875,13 +3890,23 @@ if (btnRestar) {
 const tglTempComp = document.getElementById('tglTempComp');
 if (tglTempComp) {
     tglTempComp.onchange = () => {
-        if (modoConexion === "OFFLINE") {
-            customAlert("El equipo se encuentra desconectado.", "Sin Conexión");
-            tglTempComp.checked = globalTempComp;
-            return;
-        }
         globalTempComp = tglTempComp.checked;
-        sendCommand({ comando: "SET_TEMP_COMP", temp_comp: globalTempComp, temp_offset: globalTempOffset });
+        if (currentMac) {
+            localStorage.setItem(`dosimat_weather_temp_comp_${currentMac}`, String(globalTempComp));
+        }
+        if (currentMac && typeof db !== "undefined" && db) {
+            const cfgRef = doc(db, "equipos", currentMac, "config", "actual");
+            setDoc(cfgRef, {
+                weather_temp_comp_activa: globalTempComp,
+                temp_comp_activa: false,
+                config_version: Date.now()
+            }, { merge: true }).catch(e => console.warn("Error guardando compensación térmica:", e));
+        }
+        if (modoConexion === "NUBE" || modoConexion === "BLE") {
+            sendCommand({ comando: "SET_TEMP_COMP", temp_comp: false, temp_offset: 0 });
+            if (typeof evaluateWeatherThermalBoost === "function") evaluateWeatherThermalBoost();
+        }
+        updatePanelEstadoBadges();
         updateUI({});
     };
 }
@@ -4336,11 +4361,28 @@ function updateConfigUI(data) {
         if (iDia) iDia.value = parts[1];
     }
 
-    if (data.temp_comp_activa !== undefined) {
-        globalTempComp = data.temp_comp_activa === 1 || data.temp_comp_activa === true;
+    if (data.weather_temp_comp_activa !== undefined) {
+        globalTempComp = data.weather_temp_comp_activa === 1 || data.weather_temp_comp_activa === true;
+        if (currentMac) localStorage.setItem(`dosimat_weather_temp_comp_${currentMac}`, String(globalTempComp));
         const tglTempComp = document.getElementById('tglTempComp');
         if (tglTempComp) tglTempComp.checked = globalTempComp;
         updatePanelEstadoBadges();
+    } else if (data.temp_comp_activa !== undefined) {
+        globalTempComp = data.temp_comp_activa === 1 || data.temp_comp_activa === true;
+        if (currentMac) localStorage.setItem(`dosimat_weather_temp_comp_${currentMac}`, String(globalTempComp));
+        const tglTempComp = document.getElementById('tglTempComp');
+        if (tglTempComp) tglTempComp.checked = globalTempComp;
+        updatePanelEstadoBadges();
+        if (currentMac && typeof db !== "undefined" && db) {
+            setDoc(doc(db, "equipos", currentMac, "config", "actual"), {
+                weather_temp_comp_activa: globalTempComp,
+                temp_comp_activa: false,
+                config_version: Date.now()
+            }, { merge: true }).catch(() => {});
+        }
+        if (globalTempComp && (modoConexion === "NUBE" || modoConexion === "BLE")) {
+            sendCommand({ comando: "SET_TEMP_COMP", temp_comp: false, temp_offset: 0 });
+        }
     }
 
     if (data.temp_offset !== undefined) {
@@ -4351,11 +4393,16 @@ function updateConfigUI(data) {
         if (lblTempValOffset) lblTempValOffset.innerText = (globalTempOffset > 0 ? "+" : "") + globalTempOffset.toFixed(1) + "°C";
     }
 
-    if (data.ultimo_refuerzo_temp_ts !== undefined) {
-        globalUltRefTs = parseInt(data.ultimo_refuerzo_temp_ts);
+    if (data.ultimo_refuerzo_weather_ts !== undefined) {
+        globalUltRefTs = parseInt(data.ultimo_refuerzo_weather_ts) || 0;
+        if (currentMac) localStorage.setItem(`dosimat_ult_ref_weather_${currentMac}`, String(globalUltRefTs));
+    } else if (data.ultimo_refuerzo_temp_ts !== undefined) {
+        globalUltRefTs = parseInt(data.ultimo_refuerzo_temp_ts) || 0;
     } else if (data.ult_ref_ts !== undefined) {
-        globalUltRefTs = parseInt(data.ult_ref_ts);
+        globalUltRefTs = parseInt(data.ult_ref_ts) || 0;
     }
+
+    if (typeof evaluateWeatherThermalBoost === "function") evaluateWeatherThermalBoost();
 
     if (data.modelo !== undefined) {
         globalModelo = String(data.modelo).toUpperCase();
@@ -4537,10 +4584,12 @@ if (btnGuardarConfig) {
                 ajuste_baja: ajuste,
                 temporada_alta_inicio: tempInicio,
                 temporada_alta_fin: tempFin,
-                temp_comp_activa: globalTempComp,
-                temp_offset: globalTempOffset
+                temp_comp_activa: false,
+                weather_temp_comp_activa: globalTempComp,
+                ultimo_refuerzo_weather_ts: globalUltRefTs,
+                temp_offset: 0
             };
-            setDoc(cfgRef, firestorePayload).catch(e => console.warn("Error guardando en Firestore:", e));
+            setDoc(cfgRef, firestorePayload, { merge: true }).catch(e => console.warn("Error guardando en Firestore:", e));
         }
 
         sendCommand(payload);
@@ -6919,9 +6968,77 @@ function getDayNameShort(dateStr, index) {
     return days[d.getDay()] || "DÍA";
 }
 
+function renderThermalCardUI() {
+    const lblTemp = document.getElementById('lblTemp');
+    const lblTempSub = document.getElementById('lblTempSub');
+    const iconTemp = document.getElementById('iconTemp');
+
+    if (lblTemp) {
+        lblTemp.innerText = globalTemp !== null ? `${globalTemp.toFixed(1)}°C` : "--°C";
+        if (globalTemp !== null && globalTemp >= 27 && globalTemp <= 30) {
+            lblTemp.style.color = "var(--warning)";
+            if (iconTemp) iconTemp.style.color = "var(--warning)";
+        } else if (globalTemp !== null && globalTemp > 30) {
+            lblTemp.style.color = "var(--danger)";
+            if (iconTemp) iconTemp.style.color = "var(--danger)";
+        } else {
+            lblTemp.style.color = "var(--accent)";
+            if (iconTemp) iconTemp.style.color = "var(--text-muted)";
+        }
+    }
+
+    if (lblTempSub) {
+        lblTempSub.innerText = globalTodayMaxTemp !== null
+            ? `Máx. hoy ${Math.round(globalTodayMaxTemp)}°C`
+            : "Máx. hoy --°C";
+    }
+}
+
+function evaluateWeatherThermalBoost() {
+    if (!globalTempComp || globalTemp === null || globalTemp < 29.0) return;
+
+    const isRefuerzoOn = (globalRefuerzo === 1 || globalRefuerzo === true || globalRefuerzo === "1");
+    if (isRefuerzoOn) return;
+
+    const canSendMqtt = (modoConexion === "NUBE" && typeof mqttClient !== "undefined" && mqttClient && mqttClient.isConnected());
+    const canSendBle = (modoConexion === "BLE" && typeof rxCharacteristic !== "undefined" && rxCharacteristic);
+    if (!canSendMqtt && !canSendBle) return;
+
+    if (Date.now() - lastWeatherBoostSentTs < 15000) return;
+
+    const intervalDays = globalTemp > 32.0 ? 3 : 4;
+    const intervalSecs = intervalDays * 24 * 3600;
+    const nowEpoch = Math.floor(Date.now() / 1000);
+    const timeSinceLast = nowEpoch - (globalUltRefTs || 0);
+
+    if (!globalUltRefTs || timeSinceLast >= intervalSecs) {
+        lastWeatherBoostSentTs = Date.now();
+        globalUltRefTs = nowEpoch;
+        globalRefuerzo = 1;
+        lastRefuerzoUserToggleTs = Date.now();
+
+        if (currentMac) {
+            localStorage.setItem(`dosimat_ult_ref_weather_${currentMac}`, String(nowEpoch));
+            if (typeof db !== "undefined" && db) {
+                setDoc(doc(db, "equipos", currentMac, "config", "actual"), {
+                    ultimo_refuerzo_weather_ts: nowEpoch,
+                    weather_temp_comp_activa: true,
+                    temp_comp_activa: false
+                }, { merge: true }).catch(() => {});
+            }
+        }
+
+        sendCommand({ comando: "SET_REFUERZO", refuerzo: true });
+        if (typeof updateUI === "function") updateUI({});
+        if (typeof showToast === "function") {
+            showToast(`Refuerzo activado automáticamente (Índice Térmico: ${globalTemp.toFixed(1)}°C)`);
+        }
+    }
+}
+
 async function fetchWeatherData(lat, lon, cityName) {
     try {
-        const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max&timezone=auto`;
+        const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max&past_days=2&timezone=auto`;
         const res = await fetch(url);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
@@ -6954,32 +7071,64 @@ function renderWeatherUI(data, cityName) {
     if (lblHum) lblHum.innerText = `Hum: ${data.current.relative_humidity_2m}%`;
     if (iconCurr) iconCurr.innerText = currInfo.icon;
 
-    if (forecastGrid && data.daily && Array.isArray(data.daily.time)) {
-        forecastGrid.innerHTML = "";
-        const count = Math.min(3, data.daily.time.length);
-        for (let i = 0; i < count; i++) {
-            const dayName = getDayNameShort(data.daily.time[i], i);
-            const wInfo = getWeatherCodeInfo(data.daily.weather_code[i]);
-            const tMax = Math.round(data.daily.temperature_2m_max[i]);
-            const tMin = Math.round(data.daily.temperature_2m_min[i]);
-            const rainProb = data.daily.precipitation_probability_max ? data.daily.precipitation_probability_max[i] : 0;
-            const rainMm = data.daily.precipitation_sum ? data.daily.precipitation_sum[i] : 0;
+    if (data.daily && Array.isArray(data.daily.time)) {
+        const todayStr = (data.current && data.current.time) ? data.current.time.split('T')[0] : new Date().toISOString().split('T')[0];
+        let todayIdx = data.daily.time.indexOf(todayStr);
+        if (todayIdx === -1) todayIdx = data.daily.time.length >= 5 ? 2 : 0;
+        data.todayIndex = todayIdx;
 
-            let rainText = `${rainProb}%`;
-            if (rainMm > 0) rainText += ` (${rainMm}mm)`;
+        // Índice Térmico: promedio de máximas de 5 días (2 atrás + hoy + 2 adelante)
+        if (Array.isArray(data.daily.temperature_2m_max)) {
+            const startIdx = Math.max(0, todayIdx - 2);
+            const endIdx = Math.min(data.daily.temperature_2m_max.length - 1, todayIdx + 2);
+            let sum = 0;
+            let cnt = 0;
+            for (let k = startIdx; k <= endIdx; k++) {
+                const v = data.daily.temperature_2m_max[k];
+                if (typeof v === "number" && !isNaN(v)) {
+                    sum += v;
+                    cnt++;
+                }
+            }
+            if (cnt > 0) {
+                globalTemp = sum / cnt;
+            }
+            if (typeof data.daily.temperature_2m_max[todayIdx] === "number") {
+                globalTodayMaxTemp = data.daily.temperature_2m_max[todayIdx];
+            }
+            renderThermalCardUI();
+            if (typeof updateSubtexto === "function") updateSubtexto();
+            evaluateWeatherThermalBoost();
+        }
 
-            const itemEl = document.createElement('div');
-            itemEl.className = "forecast-item";
-            itemEl.innerHTML = `
-                <div class="forecast-day-title">${dayName}</div>
-                <span class="material-symbols-outlined forecast-icon">${wInfo.icon}</span>
-                <div class="forecast-temps">${tMax}° <span class="forecast-temps-min">/ ${tMin}°</span></div>
-                <div class="forecast-rain">
-                    <span class="material-symbols-outlined" style="font-size: 0.82rem;">water_drop</span>
-                    <span>${rainText}</span>
-                </div>
-            `;
-            forecastGrid.appendChild(itemEl);
+        if (forecastGrid) {
+            forecastGrid.innerHTML = "";
+            for (let offset = 0; offset < 3; offset++) {
+                const i = todayIdx + offset;
+                if (i >= data.daily.time.length) break;
+                const dayName = getDayNameShort(data.daily.time[i], offset);
+                const wInfo = getWeatherCodeInfo(data.daily.weather_code[i]);
+                const tMax = Math.round(data.daily.temperature_2m_max[i]);
+                const tMin = Math.round(data.daily.temperature_2m_min[i]);
+                const rainProb = data.daily.precipitation_probability_max ? data.daily.precipitation_probability_max[i] : 0;
+                const rainMm = data.daily.precipitation_sum ? data.daily.precipitation_sum[i] : 0;
+
+                let rainText = `${rainProb}%`;
+                if (rainMm > 0) rainText += ` (${rainMm}mm)`;
+
+                const itemEl = document.createElement('div');
+                itemEl.className = "forecast-item";
+                itemEl.innerHTML = `
+                    <div class="forecast-day-title">${dayName}</div>
+                    <span class="material-symbols-outlined forecast-icon">${wInfo.icon}</span>
+                    <div class="forecast-temps">${tMax}° <span class="forecast-temps-min">/ ${tMin}°</span></div>
+                    <div class="forecast-rain">
+                        <span class="material-symbols-outlined" style="font-size: 0.82rem;">water_drop</span>
+                        <span>${rainText}</span>
+                    </div>
+                `;
+                forecastGrid.appendChild(itemEl);
+            }
         }
     }
 }

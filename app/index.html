@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>Dosimat IoT</title>
     <link rel="manifest" href="manifest.json">
-    <link rel="stylesheet" href="index.css?v=8.10">
+    <link rel="stylesheet" href="index.css?v=8.11">
     <!-- Google Fonts & Icons -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -141,7 +141,7 @@
     <header>
         <div class="header-title" style="align-items: flex-start; margin-top: 5px;">
             <div style="display: flex; flex-direction: column;">
-                <h1 style="margin-bottom: 0;"><span id="lblHeaderTitle">Dosimat IoT CB</span> <span style="font-size: 0.7rem; color: var(--accent); margin-left: 5px;">v8.10</span></h1>
+                <h1 style="margin-bottom: 0;"><span id="lblHeaderTitle">Dosimat IoT CB</span> <span style="font-size: 0.7rem; color: var(--accent); margin-left: 5px;">v8.11</span></h1>
                 <div id="lblUserName" style="font-size: 0.85rem; font-weight: 300; color: var(--text-muted); display: none;"></div>
             </div>
         </div>
@@ -294,8 +294,9 @@
             </div>
             <div class="status-item" id="panelTemp">
                 <span id="iconTemp" class="material-symbols-outlined" style="color: var(--text-muted); font-size: 1.5rem;">thermostat</span>
-                <div class="status-label">Temperatura</div>
+                <div class="status-label">Índice Térmico</div>
                 <div class="status-val" id="lblTemp">--°C</div>
+                <div id="lblTempSub" style="font-size: 0.65rem; color: var(--text-muted);">Máx. hoy --°C</div>
             </div>
             <div class="status-item clickable" id="panelRefuerzo" title="Tocar para conmutar Refuerzo">
                 <span id="iconRefuerzo" class="material-symbols-outlined" style="color: var(--text-muted); font-size: 1.5rem;">bolt</span>
@@ -781,7 +782,7 @@
                         <span>Compensación Temp. Alta</span>
                         <span class="material-symbols-outlined btn-help" data-help="compensacion-temperatura" style="font-size: 1.1rem; cursor: pointer; color: var(--text-muted); margin-left: 0.2rem;">help</span>
                     </div>
-                    <div style="font-size: 0.82rem; color: var(--text-muted); margin-top: 3px;">Ajuste automático de dosis por calor</div>
+                    <div style="font-size: 0.82rem; color: var(--text-muted); margin-top: 3px;">Refuerzo automático por promedio térmico (5 días)</div>
                 </div>
                 <div style="display: flex; gap: 0.4rem; align-items: center;">
                     <label class="switch">
@@ -791,8 +792,8 @@
                 </div>
             </div>
             
-            <!-- Contenedor del control deslizable de calibración (Siempre visible) -->
-            <div id="containerTempOffset" style="margin-top: 0.8rem; border-top: 1px solid var(--card-border, #eee); padding-top: 0.8rem;">
+            <!-- Control de calibración oculto: ahora se utiliza el pronóstico Open-Meteo -->
+            <div id="containerTempOffset" style="display: none;">
                 <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.3rem;">
                     <span style="font-size: 0.85rem; font-weight: 600; color: var(--text-main);">Ajuste del Sensor (Calibración):</span>
                     <span id="lblTempValOffset" style="font-size: 0.9rem; font-weight: bold; color: var(--warning);">0.0°C</span>
@@ -2052,6 +2053,6 @@
         </div>
     </div>
 
-    <script type="module" src="app.js?v=8.10"></script>
+    <script type="module" src="app.js?v=8.11"></script>
 </body>
 </html>
