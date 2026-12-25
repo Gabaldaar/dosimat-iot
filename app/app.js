@@ -374,7 +374,7 @@ function updatePanelEstadoBadges() {
 const HELP_TOPICS = {
     "compensacion-temperatura": {
         title: "Compensación por Índice Térmico",
-        text: "La app calcula el Índice Térmico promediando la temperatura máxima de los últimos 2 días, hoy y los próximos 2 días según el pronóstico local (5 días en total), evitando errores del sensor interno o picos de un solo día.\n\n" +
+        text: "La app calcula el Índice Térmico promediando la temperatura máxima de los últimos 2 días, hoy y los próximos 2 días según el pronóstico local, evitando errores por picos de un solo día.\n\n" +
             "Si esta opción está activa, al conectarse al equipo se programará un refuerzo automático (doble dosis):\n" +
             "• **Entre 29°C y 32°C:** cada 4 días.\n" +
             "• **Mayor a 32°C:** cada 3 días."
@@ -385,7 +385,7 @@ const HELP_TOPICS = {
     },
     "info-equipo": {
         title: "Información del Equipo",
-        text: "Muestra el identificador único (MAC) de tu equipo Dosimat IoT y la hora sincronizada del reloj interno. Este identificador puede ser solicitado por el servicio técnico para un chequeo remoto del equipo.\n" +
+        text: "Muestra el identificador único (MAC) de tu equipo Dosimat IoT, la hora sincronizada del reloj interno y la temperatura interna del módulo RTC (solo como referencia térmica del hardware, no se usa para calcular dosis). Este identificador puede ser solicitado por el servicio técnico para un chequeo remoto del equipo.\n" +
             "**Restablecer Valores de Fábrica:** vuelve el equipo a su estado original de fábrica. Utilizá este comando sólo si estás muy seguro/a. No se puede deshacer." 
             
     },
@@ -1933,6 +1933,7 @@ function setConexionModo(modo, ssid = "", msg = "Desconectado") {
 
     if (modo === "OFFLINE") {
         if (typeof renderThermalCardUI === "function") renderThermalCardUI();
+        if (typeof renderTempInternaUI === "function") renderTempInternaUI();
     } else if (modo === "NUBE" || modo === "BLE") {
         if (typeof evaluateWeatherThermalBoost === "function") evaluateWeatherThermalBoost();
     }
@@ -3263,6 +3264,15 @@ function updateUI(raw_data, isLive = false) {
         }
     }
 
+    let hwTemp = data.temp !== undefined ? data.temp : (data.temperatura !== undefined ? data.temperatura : (data.temp_rtc !== undefined ? data.temp_rtc : null));
+    if (hwTemp !== null && !isNaN(Number(hwTemp))) {
+        const activeOffset = data.temp_offset !== undefined ? Number(data.temp_offset) : globalTempOffset;
+        globalRawTemp = Number(hwTemp) - (isNaN(activeOffset) ? 0 : activeOffset);
+    }
+    if (typeof renderTempInternaUI === "function") {
+        renderTempInternaUI();
+    }
+
     if (typeof renderThermalCardUI === "function") {
         renderThermalCardUI();
     }
@@ -3933,26 +3943,6 @@ if (inpTempOffset) {
         const val = parseFloat(inpTempOffset.value);
         const lbl = document.getElementById('lblTempValOffset');
         if (lbl) lbl.innerText = (val > 0 ? "+" : "") + val.toFixed(1) + "°C";
-
-        if (globalRawTemp !== null) {
-            globalTemp = globalRawTemp + val;
-            const lblTemp = document.getElementById('lblTemp');
-            const iconTemp = document.getElementById('iconTemp');
-            if (lblTemp) {
-                lblTemp.innerText = `${globalTemp.toFixed(1)}°C`;
-                if (globalTemp >= 27 && globalTemp <= 30) {
-                    lblTemp.style.color = "var(--warning)";
-                    if (iconTemp) iconTemp.style.color = "var(--warning)";
-                } else if (globalTemp > 30) {
-                    lblTemp.style.color = "var(--danger)";
-                    if (iconTemp) iconTemp.style.color = "var(--danger)";
-                } else {
-                    lblTemp.style.color = "var(--accent)";
-                    if (iconTemp) iconTemp.style.color = "var(--text-muted)";
-                }
-            }
-            updateSubtexto();
-        }
     };
 }
 
@@ -6966,6 +6956,29 @@ function getDayNameShort(dateStr, index) {
     const d = new Date(dateStr + "T12:00:00");
     const days = ["DOM", "LUN", "MAR", "MIÉ", "JUE", "VIE", "SÁB"];
     return days[d.getDay()] || "DÍA";
+}
+
+function renderTempInternaUI() {
+    const lblTempInterna = document.getElementById('lblTempInterna');
+    if (!lblTempInterna) return;
+
+    if (globalRawTemp !== null && modoConexion !== "OFFLINE") {
+        lblTempInterna.innerText = `${globalRawTemp.toFixed(1)}°C`;
+        if (globalRawTemp >= 55) {
+            lblTempInterna.style.color = "var(--danger)";
+            lblTempInterna.style.fontWeight = "700";
+        } else if (globalRawTemp >= 45) {
+            lblTempInterna.style.color = "var(--warning)";
+            lblTempInterna.style.fontWeight = "600";
+        } else {
+            lblTempInterna.style.color = "";
+            lblTempInterna.style.fontWeight = "";
+        }
+    } else {
+        lblTempInterna.innerText = "-";
+        lblTempInterna.style.color = "";
+        lblTempInterna.style.fontWeight = "";
+    }
 }
 
 function renderThermalCardUI() {
