@@ -372,6 +372,23 @@ function updatePanelEstadoBadges() {
 
 // === DICCIONARIO DE AYUDA (BOTONES HELP) ===
 const HELP_TOPICS = {
+    "indice-termico": {
+        title: "Índice Térmico (5 días)",
+        text: "Es el promedio de las temperaturas máximas de **5 días**: los últimos 2 días, hoy y los próximos 2 días, obtenido del pronóstico local. Debajo se muestra la máxima estimada de hoy.\n\n" +
+            "**¿Para qué lo usa la app?**\n" +
+            "• **Evitar falsas alertas:** suaviza picos aislados de un solo día de calor.\n" +
+            "• **Recomendaciones:** te avisa cuando el calor es sostenido (desde 27°C) para que consideres activar el Refuerzo.\n" +
+            "• **Refuerzo automático:** si activás **Compensación de Temperatura** en Ajustes, la app programa una doble dosis al conectarse:\n" +
+            "  — **Entre 29°C y 32°C:** cada 4 días.\n" +
+            "  — **Mayor a 32°C:** cada 3 días."
+    },
+    "temporadas": {
+        title: "Temporadas (Alta y Baja)",
+        text: "Indica en qué período estacional se encuentra el equipo según las fechas configuradas en **Ajustes**.\n\n" +
+            "• **Temporada Alta:** aplica el **100%** de la duración de dosis configurada (ideal para verano o mayor uso de la piscina).\n" +
+            "• **Temporada Baja:** aplica solo el **porcentaje de ajuste** definido en Ajustes (recomendado: 50%), reduciendo automáticamente el consumo de cloro en épocas más frescas.\n\n" +
+            "El cambio entre temporadas es automático según el calendario. Podés modificar las fechas y el porcentaje cuando quieras desde la pestaña **Ajustes**."
+    },
     "compensacion-temperatura": {
         title: "Compensación por Índice Térmico",
         text: "La app calcula el Índice Térmico promediando la temperatura máxima de los últimos 2 días, hoy y los próximos 2 días según el pronóstico local, evitando errores por picos de un solo día.\n\n" +
@@ -3787,6 +3804,22 @@ if (pBomba) {
         } else {
             sendCommand({ comando: "START_PUMP" });
         }
+    };
+}
+
+const pTemp = document.getElementById('panelTemp');
+if (pTemp) {
+    pTemp.onclick = () => {
+        const topic = HELP_TOPICS["indice-termico"];
+        if (topic) customAlert(topic.text, topic.title);
+    };
+}
+
+const pTemporada = document.getElementById('panelTemporada');
+if (pTemporada) {
+    pTemporada.onclick = () => {
+        const topic = HELP_TOPICS["temporadas"];
+        if (topic) customAlert(topic.text, topic.title);
     };
 }
 

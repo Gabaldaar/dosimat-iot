@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>Dosimat IoT</title>
     <link rel="manifest" href="manifest.json">
-    <link rel="stylesheet" href="index.css?v=8.12">
+    <link rel="stylesheet" href="index.css?v=8.13">
     <!-- Google Fonts & Icons -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -141,7 +141,7 @@
     <header>
         <div class="header-title" style="align-items: flex-start; margin-top: 5px;">
             <div style="display: flex; flex-direction: column;">
-                <h1 style="margin-bottom: 0;"><span id="lblHeaderTitle">Dosimat IoT CB</span> <span style="font-size: 0.7rem; color: var(--accent); margin-left: 5px;">v8.12</span></h1>
+                <h1 style="margin-bottom: 0;"><span id="lblHeaderTitle">Dosimat IoT CB</span> <span style="font-size: 0.7rem; color: var(--accent); margin-left: 5px;">v8.13</span></h1>
                 <div id="lblUserName" style="font-size: 0.85rem; font-weight: 300; color: var(--text-muted); display: none;"></div>
             </div>
         </div>
@@ -292,7 +292,7 @@
                 <div class="status-label">Bomba</div>
                 <div class="status-val" id="lblBomba">OFF</div>
             </div>
-            <div class="status-item" id="panelTemp">
+            <div class="status-item clickable" id="panelTemp" title="Tocar para ver información del Índice Térmico">
                 <span id="iconTemp" class="material-symbols-outlined" style="color: var(--text-muted); font-size: 1.5rem;">thermostat</span>
                 <div class="status-label">Índice Térmico</div>
                 <div class="status-val" id="lblTemp">--°C</div>
@@ -310,7 +310,7 @@
                 <div class="status-label">Dosis Manual</div>
                 <div class="status-val" id="lblDosisManual" style="color: var(--accent);">INICIAR</div>
             </div>
-            <div class="status-item" id="panelTemporada">
+            <div class="status-item clickable" id="panelTemporada" title="Tocar para ver información de Temporadas">
                 <span class="material-symbols-outlined" id="iconTemporada" style="color: var(--warning); font-size: 1.5rem;">wb_sunny</span>
                 <div class="status-label">Temporada</div>
                 <div class="status-val" id="lblTemporadaTitulo" style="color: var(--warning);">ALTA</div>
@@ -2054,6 +2054,6 @@
         </div>
     </div>
 
-    <script type="module" src="app.js?v=8.12"></script>
+    <script type="module" src="app.js?v=8.13"></script>
 </body>
 </html>
